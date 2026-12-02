@@ -35,4 +35,8 @@ pub struct FirewallConfig {
     /// Where the block lists are kept, relative to the storage directory.
     #[env("FIREWALL_STORAGE", default = "firewall".to_owned())]
     pub storage: String,
+    /// Who receives the summary by email when `firewall:report` runs with `--mail`: one or more
+    /// addresses, separated by commas.
+    #[env("FIREWALL_MAIL_TO")]
+    pub mail_to: Option<String>,
 }

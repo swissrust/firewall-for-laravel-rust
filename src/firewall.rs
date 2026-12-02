@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use crate::config::FirewallConfig;
 use crate::lists::Lists;
 use crate::network::Networks;
+use crate::rules::Offense;
+use crate::stats::{self, Stats};
 
 /// How many addresses the firewall remembers offenses of. Past it, expired records are dropped,
 /// and new addresses wait until there is room, so a flood can't use up the process's memory.
@@ -77,6 +79,8 @@ struct Inner {
     directory: PathBuf,
     lists: RwLock<Lists>,
     records: Mutex<HashMap<IpAddr, Record>>,
+    /// What was counted since it was last written down.
+    counted: Mutex<Stats>,
 }
 
 impl Firewall {
@@ -108,6 +112,7 @@ impl Firewall {
             lists: RwLock::new(Lists::load(&directory)),
             directory,
             records: Mutex::default(),
+            counted: Mutex::default(),
         }))
     }
 
@@ -181,8 +186,44 @@ impl Firewall {
         }
     }
 
-    /// Reads the block lists again when a file changed, and forgets what has expired.
+    pub(crate) fn count_refusal(&self, refusal: Refusal, ip: IpAddr) {
+        self.0
+            .counted
+            .lock()
+            .expect("the counts")
+            .count_refusal(refusal, &ip.to_string());
+    }
+
+    pub(crate) fn count_offense(&self, offense: Offense, ip: IpAddr, banned: bool) {
+        self.0
+            .counted
+            .lock()
+            .expect("the counts")
+            .count_offense(offense, &ip.to_string(), banned);
+    }
+
+    /// The statistics of a day, with what this process hasn't written down yet.
+    pub(crate) fn stats(&self, days_ago: u64) -> Stats {
+        self.write_down_the_counts();
+
+        stats::read(&self.0.directory, &stats::day(days_ago))
+    }
+
+    fn write_down_the_counts(&self) {
+        let counted = std::mem::take(&mut *self.0.counted.lock().expect("the counts"));
+        if counted.is_quiet() {
+            return;
+        }
+        if let Err(error) = stats::write(&self.0.directory, &counted) {
+            tracing::warn!(target: "firewall", "The statistics couldn't be written: {error}");
+        }
+    }
+
+    /// Reads the block lists again when a file changed, forgets what has expired, and writes
+    /// down what was counted.
     pub(crate) fn refresh(&self) {
+        self.write_down_the_counts();
+
         let current = self
             .0
             .lists
@@ -252,6 +293,7 @@ mod tests {
             traps: None,
             lists: None,
             storage: "firewall".to_owned(),
+            mail_to: None,
         };
 
         Firewall::new(&config, PathBuf::from("/nonexistent"))

@@ -21,6 +21,7 @@ pub async fn guard(
     let mode = firewall.mode();
 
     if let Some(refusal) = firewall.reason_to_refuse(ip) {
+        firewall.count_refusal(refusal, ip);
         tracing::info!(target: "firewall", %ip, reason = refusal.as_str(), mode = mode.as_str(), path = request.path(), "refused");
 
         if mode == Mode::Block {
@@ -33,6 +34,7 @@ pub async fn guard(
         firewall.traps(),
     ) {
         let banned = firewall.strike(ip);
+        firewall.count_offense(offense, ip, banned);
         tracing::warn!(target: "firewall", %ip, offense = offense.as_str(), banned, mode = mode.as_str(), path = request.path(), "offense");
 
         if mode == Mode::Block {

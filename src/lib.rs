@@ -42,16 +42,21 @@ mod firewall;
 mod lists;
 mod middleware;
 mod network;
+mod notification;
 mod provider;
 mod rules;
+mod stats;
+mod tools;
 
 use std::net::IpAddr;
 use std::time::Duration;
 
 pub use config::FirewallConfig;
 pub use firewall::Mode;
+pub use notification::{Recipient, SummaryNotification};
 pub use provider::FirewallServiceProvider;
 pub use rules::Offense;
+pub use stats::Stats;
 
 use crate::firewall::Firewall;
 
@@ -82,4 +87,16 @@ pub async fn is_blocked(ip: IpAddr) -> laravel::Result<bool> {
         .await?
         .reason_to_refuse(ip)
         .is_some())
+}
+
+/// What the firewall did on a day: `0` is today, `1` yesterday, up to 30 days back. Days are
+/// counted in UTC.
+///
+/// # Errors
+///
+/// Fails when [`FirewallServiceProvider`] isn't registered, or the firewall is turned off.
+pub async fn stats(days_ago: u64) -> laravel::Result<Stats> {
+    Ok(laravel::container::resolve::<Firewall>()
+        .await?
+        .stats(days_ago))
 }

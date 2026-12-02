@@ -142,6 +142,56 @@ firewall::ban(request.ip(), Duration::from_secs(3600)).await?;
 
 `firewall::is_blocked(ip)` tells whether an address is refused right now.
 
+## Statistics
+
+The firewall counts what it does by day: the requests it refused, the offenses it saw, the addresses it banned, and who the worst offenders were. In the `detect` mode, these are the requests it would have refused.
+
+```sh
+laravel firewall:report
+laravel firewall:report --yesterday --json
+```
+
+```rust
+let yesterday = firewall::stats(1).await?;
+
+yesterday.refused();           // on a block list, or banned
+yesterday.offenses();          // traps, attacks, scanners
+yesterday.worst_offenders(10); // [("203.0.113.7", 412), ...]
+```
+
+Days are counted in UTC, and kept for 30 days in `storage/firewall/stats`. Each process writes its own file every 15 seconds, so the numbers cover every server and worker on the machine.
+
+### By email
+
+With `--mail`, the report is sent to the addresses in `FIREWALL_MAIL_TO`, through the framework's [notifications](https://laravel.com/rust/docs/notifications) and your application's mailer:
+
+```ini
+FIREWALL_MAIL_TO=security@example.com,ops@example.com
+```
+
+```rust
+schedule.command("firewall:report --yesterday --mail --unless-quiet").daily_at("07:00");
+```
+
+`--unless-quiet` sends nothing on a day when nothing happened, and `--mail-to` sends to other addresses. To notify your own `User`, or to post to Slack, write a notification in your application and build its email with `firewall::SummaryNotification::new(stats).message()`.
+
+## AI agents
+
+With [MCP for Laravel Rust](https://github.com/swissrust/mcp-for-laravel-rust) in your application, Claude Code and other agents can use the package:
+
+```sh
+cargo add mcp-for-laravel-rust
+laravel mcp:install
+```
+
+| Tool | |
+| --- | --- |
+| `firewall_stats` | What the firewall did on a day |
+| `firewall_check` | Whether an address is refused right now |
+| `firewall_ban` | Bans an address for a while. Only with `MCP_ALLOW_WRITES=true`. |
+
+`mcp:install` also writes a [skill](skills/firewall/SKILL.md) that tells coding agents how to use this package.
+
 ## What it doesn't do
 
 - **Bans live in each process's memory.** A restart forgets them, and with several servers, each counts on its own. Entries in the block lists are shared and permanent.

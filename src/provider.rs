@@ -35,6 +35,8 @@ impl ServiceProvider for FirewallServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.discover(env!("CARGO_CRATE_NAME"));
+        crate::tools::register();
+        mcp::skill("firewall", include_str!("../skills/firewall/SKILL.md"));
 
         let config = app.config().section::<FirewallConfig>().clone();
         if !config.enabled {

@@ -200,3 +200,86 @@ fn file_name_of(address: &str) -> String {
 
     format!("list-{}.txt", name.trim_matches(['-', '.']))
 }
+
+/// Show what the firewall did on a day, or send it by email.
+#[command("firewall:report")]
+pub async fn report(
+    /// Report on yesterday instead of today. Days are counted in UTC.
+    #[arg(long)]
+    yesterday: bool,
+    /// Print the statistics as JSON.
+    #[arg(long)]
+    json: bool,
+    /// Also send the summary by email, to the addresses in FIREWALL_MAIL_TO.
+    #[arg(long)]
+    mail: bool,
+    /// Send the summary to these addresses instead, separated by commas.
+    #[arg(long)]
+    mail_to: Option<String>,
+    /// With --mail or --mail-to, send nothing when nothing happened.
+    #[arg(long)]
+    unless_quiet: bool,
+    console: &mut Console,
+) -> laravel::Result<u8> {
+    let stats = crate::stats(u64::from(yesterday)).await?;
+
+    if json {
+        console.line(serde_json::to_string_pretty(&stats).unwrap_or_default());
+    } else if stats.is_quiet() {
+        console.line(format!("Nothing happened on {} (UTC).", stats.day));
+    } else {
+        console.line(format!("The firewall on {} (UTC)", stats.day));
+        console.new_line();
+        console.table(
+            ["Requests", ""],
+            [
+                [
+                    stats.listed.to_string(),
+                    "refused, on a block list".to_owned(),
+                ],
+                [stats.banned.to_string(), "refused, banned".to_owned()],
+                [stats.traps.to_string(), "for trap paths".to_owned()],
+                [stats.attacks.to_string(), "with an attack".to_owned()],
+                [stats.scanners.to_string(), "from scanners".to_owned()],
+                [stats.bans.to_string(), "addresses banned".to_owned()],
+            ],
+        );
+        let offenders: Vec<[String; 2]> = stats
+            .worst_offenders(10)
+            .into_iter()
+            .map(|(address, count)| [count.to_string(), address.to_owned()])
+            .collect();
+        if !offenders.is_empty() {
+            console.new_line();
+            console.table(["Requests", "From"], offenders);
+        }
+    }
+
+    if (mail || mail_to.is_some()) && !(unless_quiet && stats.is_quiet()) {
+        let addresses = mail_to
+            .or_else(|| config().mail_to.clone())
+            .unwrap_or_default();
+        let recipients: Vec<crate::Recipient> = addresses
+            .split(',')
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+            .map(crate::Recipient::new)
+            .collect();
+        if recipients.is_empty() {
+            console.error(
+                "There is nobody to send the summary to. Set FIREWALL_MAIL_TO, or pass --mail-to.",
+            );
+            return Ok(1);
+        }
+
+        laravel::notification::to(&recipients)
+            .send(crate::SummaryNotification::new(stats))
+            .await?;
+        console.success(format!(
+            "The summary was sent to {} address(es).",
+            recipients.len()
+        ));
+    }
+
+    Ok(0)
+}
