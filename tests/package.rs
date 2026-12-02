@@ -135,6 +135,21 @@ async fn an_offense_is_refused_and_repeated_offenses_get_the_address_banned(app:
 }
 
 #[laravel::test(app = blocking)]
+async fn a_visitor_is_not_banned_for_requests_another_site_made_their_browser_send(
+    app: Application,
+) {
+    for _ in 0..5 {
+        app.get("/?file=../../etc/passwd")
+            .with_ip(VISITOR)
+            .header("sec-fetch-site", "cross-site")
+            .await
+            .assert_forbidden();
+    }
+
+    app.get("/").with_ip(VISITOR).await.assert_ok();
+}
+
+#[laravel::test(app = blocking)]
 async fn the_application_can_ban_an_address_itself(app: Application) {
     app.post("/login")
         .with_ip(SCANNER)

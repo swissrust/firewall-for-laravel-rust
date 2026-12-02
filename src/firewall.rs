@@ -140,7 +140,7 @@ impl Firewall {
         let records = self.0.records.lock().expect("the records");
 
         records
-            .get(&ip)
+            .get(&counted(ip))
             .is_some_and(|record| record.is_banned(Instant::now()))
             .then_some(Refusal::Banned)
     }
@@ -148,6 +148,7 @@ impl Firewall {
     /// Counts an offense against the address, and bans it when it has committed too many within
     /// the window. Returns whether this offense got it banned.
     pub(crate) fn strike(&self, ip: IpAddr) -> bool {
+        let ip = counted(ip);
         let now = Instant::now();
         let mut records = self.0.records.lock().expect("the records");
 
@@ -178,6 +179,7 @@ impl Firewall {
             return;
         }
 
+        let ip = counted(ip);
         let now = Instant::now();
         let mut records = self.0.records.lock().expect("the records");
 
@@ -258,10 +260,31 @@ fn is_current(record: &Record, now: Instant, window: Duration) -> bool {
             .is_some_and(|first| now.duration_since(first) <= window)
 }
 
-/// Whether there is room for one more address, after dropping bans that have run out.
+/// The address offenses are counted against. An IPv6 customer is handed a whole `/64` and can
+/// send every request from another address in it, so the network is counted, not the address.
+fn counted(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(ip) => {
+            let [a, b, c, d, ..] = ip.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+        ip => ip,
+    }
+}
+
+/// Makes room for one more address: drops what has run out, and when every record is a
+/// running ban, the one that ends first. Counting never stops because the memory is full.
 fn make_room(records: &mut HashMap<IpAddr, Record>, now: Instant) -> bool {
     if records.len() >= MOST_RECORDS {
         records.retain(|_, record| record.is_banned(now));
+    }
+    if records.len() >= MOST_RECORDS
+        && let Some(soonest) = records
+            .iter()
+            .min_by_key(|(_, record)| record.banned_until)
+            .map(|(ip, _)| *ip)
+    {
+        records.remove(&soonest);
     }
 
     records.len() < MOST_RECORDS
@@ -315,6 +338,21 @@ mod tests {
             Some(Refusal::Banned)
         );
         assert_eq!(firewall.reason_to_refuse(ip("203.0.113.8")), None);
+    }
+
+    #[test]
+    fn an_ipv6_network_is_counted_as_one() {
+        let firewall = firewall(None);
+
+        assert!(!firewall.strike(ip("2001:db8:1:2::1")));
+        assert!(firewall.strike(ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd")));
+
+        assert_eq!(
+            firewall.reason_to_refuse(ip("2001:db8:1:2::99")),
+            Some(Refusal::Banned)
+        );
+        assert_eq!(firewall.reason_to_refuse(ip("2001:db8:1:3::1")), None);
+        assert_eq!(firewall.remembered(), 1);
     }
 
     #[test]
