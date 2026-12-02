@@ -14,6 +14,10 @@ use crate::stats::{self, Stats};
 /// and new addresses wait until there is room, so a flood can't use up the process's memory.
 const MOST_RECORDS: usize = 100_000;
 
+/// How many times as many offenses it takes to get banned when a browser marked them as sent by
+/// another site.
+const LENIENCY: u32 = 10;
+
 /// What the firewall does with a request it objects to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -54,6 +58,9 @@ impl Refusal {
 #[derive(Default)]
 struct Record {
     strikes: u32,
+    /// Offenses a browser marked as sent by another site. They are counted apart, against a
+    /// limit `LENIENCY` times as high.
+    foreign_strikes: u32,
     first_strike: Option<Instant>,
     banned_until: Option<Instant>,
 }
@@ -147,7 +154,11 @@ impl Firewall {
 
     /// Counts an offense against the address, and bans it when it has committed too many within
     /// the window. Returns whether this offense got it banned.
-    pub(crate) fn strike(&self, ip: IpAddr) -> bool {
+    ///
+    /// An offense sent by another site, as the browser marks it, may be a page elsewhere abusing
+    /// its visitor, so it takes `LENIENCY` times as many of them to get banned. It can't take
+    /// forever, because whoever sends the request writes the mark.
+    pub(crate) fn strike(&self, ip: IpAddr, sent_by_another_site: bool) -> bool {
         let ip = counted(ip);
         let now = Instant::now();
         let mut records = self.0.records.lock().expect("the records");
@@ -163,10 +174,17 @@ impl Firewall {
         {
             record.first_strike = Some(now);
             record.strikes = 0;
+            record.foreign_strikes = 0;
         }
-        record.strikes += 1;
+        if sent_by_another_site {
+            record.foreign_strikes += 1;
+        } else {
+            record.strikes += 1;
+        }
 
-        let banned = record.strikes >= self.0.strikes && !record.is_banned(now);
+        let too_many = record.strikes >= self.0.strikes
+            || record.foreign_strikes >= self.0.strikes.saturating_mul(LENIENCY);
+        let banned = too_many && !record.is_banned(now);
         if banned {
             record.banned_until = Some(now + self.0.ban_for);
         }
@@ -330,9 +348,9 @@ mod tests {
     fn an_address_is_banned_at_the_last_strike() {
         let firewall = firewall(None);
 
-        assert!(!firewall.strike(ip("203.0.113.7")));
+        assert!(!firewall.strike(ip("203.0.113.7"), false));
         assert_eq!(firewall.reason_to_refuse(ip("203.0.113.7")), None);
-        assert!(firewall.strike(ip("203.0.113.7")));
+        assert!(firewall.strike(ip("203.0.113.7"), false));
         assert_eq!(
             firewall.reason_to_refuse(ip("203.0.113.7")),
             Some(Refusal::Banned)
@@ -344,8 +362,8 @@ mod tests {
     fn an_ipv6_network_is_counted_as_one() {
         let firewall = firewall(None);
 
-        assert!(!firewall.strike(ip("2001:db8:1:2::1")));
-        assert!(firewall.strike(ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd")));
+        assert!(!firewall.strike(ip("2001:db8:1:2::1"), false));
+        assert!(firewall.strike(ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), false));
 
         assert_eq!(
             firewall.reason_to_refuse(ip("2001:db8:1:2::99")),

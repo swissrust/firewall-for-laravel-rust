@@ -109,11 +109,19 @@ pub(crate) fn offense_of(
         Some(Offense::Attack)
     } else if is_trap(&path, traps) {
         Some(Offense::Trap)
-    } else if SCANNERS.iter().any(|scanner| user_agent.contains(scanner)) {
+    } else if names_a_scanner(&user_agent) {
         Some(Offense::Scanner)
     } else {
         None
     }
+}
+
+/// Whether a word of the user agent starts with a scanner's name. A name in the middle of a
+/// word, like the `nmap` in `OpenMap`, is somebody else.
+fn names_a_scanner(user_agent: &str) -> bool {
+    user_agent
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .any(|word| SCANNERS.iter().any(|scanner| word.starts_with(scanner)))
 }
 
 fn is_trap(path: &str, traps: &[String]) -> bool {

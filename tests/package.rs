@@ -150,6 +150,20 @@ async fn a_visitor_is_not_banned_for_requests_another_site_made_their_browser_se
 }
 
 #[laravel::test(app = blocking)]
+async fn a_scanner_does_not_escape_its_ban_by_claiming_another_site_sent_it(app: Application) {
+    for _ in 0..20 {
+        app.get("/.env")
+            .with_ip(SCANNER)
+            .header("sec-fetch-site", "cross-site")
+            .await
+            .assert_forbidden();
+    }
+
+    app.get("/").with_ip(SCANNER).await.assert_forbidden();
+    app.get("/").with_ip(VISITOR).await.assert_ok();
+}
+
+#[laravel::test(app = blocking)]
 async fn the_application_can_ban_an_address_itself(app: Application) {
     app.post("/login")
         .with_ip(SCANNER)
@@ -213,7 +227,7 @@ async fn public_lists_are_downloaded_and_an_empty_answer_never_replaces_one(app:
         .await
         .assert_exit_code(1)
         .assert_error_output_contains(
-            "https://lists.example/drop.txt: 2 entries. 2 private networks were left out.",
+            "https://lists.example/drop.txt: 2 entries. 2 private or too wide networks were left out.",
         )
         .assert_error_output_contains("https://lists.example/broken.txt holds no addresses.");
     app.tick("firewall:refresh").await.expect("the tick runs");

@@ -90,8 +90,8 @@ pub(crate) fn networks_in(text: &str) -> Vec<Network> {
         .collect()
 }
 
-/// A public list's text without the networks that aren't routed on the internet, and how many
-/// of them were left out. Comments are kept, because they say whose list it is.
+/// A public list's text without the networks that aren't routed on the internet or are wider
+/// than any real network, and how many of them were left out. Comments are kept, because they say whose list it is.
 pub(crate) fn without_private_networks(text: &str) -> (String, usize) {
     let mut left_out = 0;
     let kept = text
@@ -99,7 +99,7 @@ pub(crate) fn without_private_networks(text: &str) -> (String, usize) {
         .filter(|line| {
             let private = entry_of(line)
                 .and_then(Network::parse)
-                .is_some_and(|network| network.is_private());
+                .is_some_and(|network| network.is_private() || network.is_too_wide());
             left_out += usize::from(private);
 
             !private

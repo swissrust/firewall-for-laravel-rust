@@ -139,6 +139,15 @@ pub async fn update(console: &mut Console) -> laravel::Result<u8> {
     std::fs::create_dir_all(&directory)?;
 
     for address in addresses {
+        // Over plain HTTP, anyone on the way could rewrite the list, and with it who gets blocked.
+        if !address.starts_with("https://") {
+            console.error(format!(
+                "{address} isn't an https address. The list wasn't downloaded."
+            ));
+            failed = true;
+            continue;
+        }
+
         let downloaded = client::get(address).ensure_successful().await;
         let text = match &downloaded {
             Ok(list) => list.text(),
@@ -160,11 +169,17 @@ pub async fn update(console: &mut Console) -> laravel::Result<u8> {
             continue;
         }
 
-        std::fs::write(directory.join(file_name_of(address)), list)?;
+        // Written beside and moved into place, so no server ever reads half a list.
+        let file = directory.join(file_name_of(address));
+        let unfinished = file.with_extension("part");
+        std::fs::write(&unfinished, list)?;
+        std::fs::rename(&unfinished, file)?;
         console.success(match left_out {
             0 => format!("{address}: {entries} entries."),
             left_out => {
-                format!("{address}: {entries} entries. {left_out} private networks were left out.")
+                format!(
+                    "{address}: {entries} entries. {left_out} private or too wide networks were left out."
+                )
             }
         });
     }

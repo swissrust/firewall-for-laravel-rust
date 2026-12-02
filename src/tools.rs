@@ -51,12 +51,19 @@ pub(crate) fn register() {
         .writes()
         .handle(|arguments| async move {
             let ip = address(&arguments["ip"])?;
+            if !is_public(ip) {
+                return Err(format!("`{ip}` is a loopback, private, or link-local address. Banning it could lock out the application's own proxy."));
+            }
             let minutes = arguments["minutes"].as_u64().unwrap_or(60).clamp(1, 60 * 24 * 30);
             crate::ban(ip, Duration::from_secs(minutes * 60)).await.map_err(|error| error.to_string())?;
 
             Ok(json!({ "ip": ip.to_string(), "banned_for_minutes": minutes }))
         }),
     );
+}
+
+fn is_public(ip: IpAddr) -> bool {
+    crate::network::Network::parse(&ip.to_string()).is_some_and(|network| !network.is_private())
 }
 
 fn address(value: &serde_json::Value) -> Result<IpAddr, String> {

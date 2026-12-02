@@ -34,10 +34,10 @@ pub async fn guard(
         firewall.traps(),
     ) {
         // A page elsewhere can make a visitor's browser send such a request, with three images
-        // for example. It is refused like any other, but it isn't the visitor's offense, so it
-        // never gets them banned.
+        // for example, so a request the browser marks as sent by another site counts for less.
+        // It still counts: the mark is a header, and a scanner can send it too.
         let sent_by_another_site = request.header("sec-fetch-site") == Some("cross-site");
-        let banned = !sent_by_another_site && firewall.strike(ip);
+        let banned = firewall.strike(ip, sent_by_another_site);
         firewall.count_offense(offense, ip, banned);
         tracing::warn!(target: "firewall", %ip, offense = offense.as_str(), banned, mode = mode.as_str(), path = request.path(), "offense");
 

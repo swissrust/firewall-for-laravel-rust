@@ -31,22 +31,44 @@ impl Network {
     }
 }
 
-impl Network {
-    /// Whether the network starts in a range that isn't routed on the internet: loopback,
-    /// private, or link-local. Public lists of "bogons" hold these, and behind a proxy or in a
-    /// container, they are where every request comes from.
-    pub(crate) fn is_private(&self) -> bool {
-        const PRIVATE: &str = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, \
-                               172.16.0.0/12, 192.168.0.0/16, ::/127, fc00::/7, fe80::/10";
-        let first = if self.v6 {
-            IpAddr::V6(self.bits.into())
-        } else {
-            IpAddr::V4((self.bits as u32).into())
-        };
+/// The ranges that aren't routed on the internet: loopback, private, and link-local.
+const PRIVATE: [&str; 10] = [
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "::/127",
+    "fc00::/7",
+    "fe80::/10",
+];
 
-        Networks::from_list(PRIVATE)
-            .0
-            .contains_exactly(first, self.v6)
+impl Network {
+    /// Whether the network holds addresses that aren't routed on the internet: loopback,
+    /// private, or link-local. Public lists of "bogons" hold these, and behind a proxy or in a
+    /// container, they are where every request comes from. A wider network that merely contains
+    /// such a range counts too.
+    pub(crate) fn is_private(&self) -> bool {
+        PRIVATE
+            .iter()
+            .filter_map(|range| Self::parse(range))
+            .any(|range| self.overlaps(&range))
+    }
+
+    /// Whether the network is wider than any one network on the internet is: an entry like
+    /// `128.0.0.0/1` in a list blocks half of all visitors.
+    pub(crate) fn is_too_wide(&self) -> bool {
+        self.prefix < if self.v6 { 16 } else { 8 }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        let widest = if self.v6 { 128 } else { 32 };
+        let prefix = self.prefix.min(other.prefix);
+
+        self.v6 == other.v6
+            && masked(self.bits, prefix, widest) == masked(other.bits, prefix, widest)
     }
 }
 
@@ -179,6 +201,23 @@ mod tests {
         assert!(!is_private("203.0.113.0/24"));
         assert!(!is_private("172.32.0.0/16"));
         assert!(!is_private("2001:db8::/32"));
+    }
+
+    #[test]
+    fn a_network_that_contains_a_private_one_is_private_too() {
+        let network = |text: &str| Network::parse(text).expect("a network");
+
+        assert!(network("8.0.0.0/5").is_private());
+        assert!(network("96.0.0.0/3").is_private());
+        assert!(network("160.0.0.0/3").is_private());
+        assert!(network("192.0.0.0/8").is_private());
+        assert!(network("c000::/2").is_private());
+        assert!(network("0.0.0.0/0").is_private());
+        assert!(!network("2000::/3").is_private());
+        assert!(network("2000::/3").is_too_wide());
+        assert!(network("128.0.0.0/7").is_too_wide());
+        assert!(!network("203.0.0.0/8").is_too_wide());
+        assert!(!network("2001:db8::/32").is_too_wide());
     }
 
     #[test]

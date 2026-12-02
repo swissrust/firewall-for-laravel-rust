@@ -40,9 +40,13 @@ The firewall starts in the `detect` mode: it logs what it would refuse, and refu
 FIREWALL_MODE=block
 ```
 
+### Who gets the strike
+
+An offense counts against the address it came from. That is a limit you should know: whoever gets a visitor's browser, mail client, or a crawler to request three trap addresses gets that address banned, and everyone who shares it. Requests a browser marks as sent by another site (`Sec-Fetch-Site: cross-site`) count ten times less, which covers the common case of a hostile page with three images. They still count, because a scanner can send that header too. If your visitors share few addresses, or user content on a sibling subdomain can embed images, raise `FIREWALL_STRIKES` or stay in the `detect` mode.
+
 ### Behind a proxy
 
-The firewall judges the address that `request.ip()` returns. Behind a load balancer, that is the load balancer's address, unless the application trusts the proxy. **Configure trusted proxies before you turn blocking on**, or the first scanner gets your own load balancer banned:
+The firewall judges the address that `request.ip()` returns. Behind a load balancer, that is the load balancer's address, unless the application trusts the proxy. Name the proxy's networks rather than trusting `*`: with every peer trusted, the address is whatever the first `X-Forwarded-For` entry says, and a visitor writes that. **Configure trusted proxies before you turn blocking on**, or the first scanner gets your own load balancer banned:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -118,11 +122,13 @@ laravel firewall:update
 
 ```text
 https://www.spamhaus.org/drop/drop.txt: 1758 entries.
-https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset: 4624 entries. 7 private networks were left out.
+https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/firehol_level1.netset: 4624 entries. 7 private or too wide networks were left out.
 ```
 
 - Any text file with one address or network on each line works. Comments after `#` or `;` are ignored.
-- Private networks such as `10.0.0.0/8` and `127.0.0.0/8` are left out. Lists of "bogons" hold them, and behind a proxy they are where your requests come from.
+- Private networks such as `10.0.0.0/8` and `127.0.0.0/8` are left out, and so is every network that contains one. Lists of "bogons" hold them, and behind a proxy they are where your requests come from.
+- Networks wider than `/8` (`/16` for IPv6) are left out too. No real network is that wide, and one such line would block a large part of your visitors.
+- Only `https://` addresses are downloaded.
 - An answer without addresses, such as an error page, never replaces the list in use, and the command exits with status `1`.
 - A lookup stays fast with large lists: it costs one hash for each prefix length in the lists, not one comparison for each entry.
 

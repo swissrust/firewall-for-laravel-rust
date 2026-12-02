@@ -2,6 +2,16 @@
 
 All notable changes to this package are documented here. The package follows [semantic versioning](https://semver.org).
 
+## 1.0.1
+
+Security fixes from an audit of the package, and the first version numbered as stable.
+
+- A scanner could avoid every ban by sending `Sec-Fetch-Site: cross-site` itself, since 0.2.1 never counted such requests. They count again, against a limit ten times as high.
+- `firewall:update` kept a network that merely contained a private one, such as `8.0.0.0/5`, and networks as wide as `128.0.0.0/1`. Both are left out now. A list must be served over `https://`, and is moved into place whole, so no server reads half of it.
+- The `firewall_ban` tool refuses loopback, private, and link-local addresses.
+- A scanner's name is matched at the start of a word, so `OpenMap` is no longer taken for `nmap`.
+- The README says who can cause a strike, and to name proxy networks instead of trusting `*`.
+
 ## 0.2.1
 
 Security fixes.
