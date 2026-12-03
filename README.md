@@ -196,6 +196,8 @@ laravel mcp:install
 | `firewall_check` | Whether an address is refused right now |
 | `firewall_ban` | Bans an address for a while. Only with `MCP_ALLOW_WRITES=true`. |
 
+A caller with a token of its own (`MCP_TOKENS`) needs an ability for these tools: `firewall.read` for `firewall_stats`, `firewall_check`; `firewall.write` for `firewall_ban`. The owner of `MCP_TOKEN` and `mcp:serve` at the terminal may call them all.
+
 `mcp:install` also writes a [skill](skills/firewall/SKILL.md) that tells coding agents how to use this package.
 
 ## What it doesn't do

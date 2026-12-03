@@ -14,6 +14,7 @@ pub(crate) fn register() {
              attacks, scanners, and trap requests it saw, how many addresses it banned, and the worst offenders.",
         )
         .optional_number("days_ago", "`0` for today, `1` for yesterday, up to 30. Days are counted in UTC.")
+        .requires("firewall.read")
         .handle(|arguments| async move {
             let stats = crate::stats(arguments["days_ago"].as_u64().unwrap_or(0)).await.map_err(|error| error.to_string())?;
             let worst: Vec<_> =
@@ -32,6 +33,7 @@ pub(crate) fn register() {
     mcp::register(
         Tool::new("firewall_check", "Whether the firewall refuses an IP address right now: it is banned or on a block list.")
             .text("ip", "The IP address.")
+            .requires("firewall.read")
             .handle(|arguments| async move {
                 let ip = address(&arguments["ip"])?;
                 let blocked = crate::is_blocked(ip).await.map_err(|error| error.to_string())?;
@@ -49,6 +51,7 @@ pub(crate) fn register() {
         .text("ip", "The IP address.")
         .optional_number("minutes", "How long, in minutes. 60 when left out.")
         .writes()
+        .requires("firewall.write")
         .handle(|arguments| async move {
             let ip = address(&arguments["ip"])?;
             if !is_public(ip) {

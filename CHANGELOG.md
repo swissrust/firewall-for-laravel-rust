@@ -2,6 +2,11 @@
 
 All notable changes to this package are documented here. The package follows [semantic versioning](https://semver.org).
 
+## 1.1.0
+
+- The tools for agents need an ability from callers with a token of their own: `firewall.read` for `firewall_stats`, `firewall_check`; `firewall.write` for `firewall_ban`. Nothing changes for `MCP_TOKEN` and for `mcp:serve`.
+- Needs MCP for Laravel Rust 1.2.
+
 ## 1.0.1
 
 Security fixes from an audit of the package, and the first version numbered as stable.
