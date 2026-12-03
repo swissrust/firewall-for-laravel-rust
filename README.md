@@ -9,14 +9,37 @@ A firewall inside your [Laravel for Rust](https://github.com/laravel/rust-framew
 
 Minutes after a site goes online, scanners ask it for `/.env`, `/wp-login.php`, and `/.git/config`. A Rust application serves none of these, which makes them a perfect signal: whoever asks is not a visitor. The firewall recognizes scanners by what they ask for, bans the addresses they come from, and enforces block lists, yours and public ones.
 
+Register the provider, set `FIREWALL_MODE=block`, and this is what a scanner at `198.51.100.9` meets:
+
 ```text
-WARN firewall: offense ip=198.51.100.9 offense="trap" banned=false mode="block" path="/.env"
-WARN firewall: offense ip=198.51.100.9 offense="trap" banned=false mode="block" path="/wp-login.php"
-WARN firewall: offense ip=198.51.100.9 offense="attack" banned=true mode="block" path="/"
-INFO firewall: refused ip=198.51.100.9 reason="banned" mode="block" path="/"
+GET /.env                    403 Forbidden   a trap, the first offense
+GET /wp-login.php            403 Forbidden   a trap, the second offense
+GET /?file=../../etc/passwd  403 Forbidden   an attack, the third offense: banned for 60 minutes
+GET /                        403 Forbidden   banned, whatever it asks for now
 ```
 
-It needs no proxy in front of the application, no database, and no Redis.
+The log tells the same story, under the target `firewall`:
+
+```text
+2026-12-03T19:32:44.618026Z  WARN request{id="9f90943e3c446742f4b4b8b8a8704cc5" method="GET" path="/.env"}: firewall: offense ip=198.51.100.9 offense="trap" banned=false mode="block" path="/.env"
+2026-12-03T19:32:44.618813Z  WARN request{id="59926a4a1bf81ed5d3e78c66d2f6b85f" method="GET" path="/wp-login.php"}: firewall: offense ip=198.51.100.9 offense="trap" banned=false mode="block" path="/wp-login.php"
+2026-12-03T19:32:44.619873Z  WARN request{id="bebe99e2ca59ffd8e0fe3428e1936511" method="GET" path="/"}: firewall: offense ip=198.51.100.9 offense="attack" banned=true mode="block" path="/"
+2026-12-03T19:32:44.620157Z  INFO request{id="55f097b878b50a2b8d9eedce9686d586" method="GET" path="/"}: firewall: refused ip=198.51.100.9 reason="banned" mode="block" path="/"
+```
+
+A visitor from another address notices nothing. The scanner's next 60 minutes of guesses, among them the ones that might have found something, end at the first middleware.
+
+Without the firewall, you read the access log yourself, write rules for the web server or for `fail2ban`, and keep a block list by hand. Here the rules come with the package, a ban needs no restart, `firewall:block 203.0.113.0/24` reaches the running servers within 15 seconds, and `firewall:report` tells what was refused and who the worst offenders were. It needs no proxy in front of the application, no database, and no Redis.
+
+It stops the background noise of the internet cheaply. It is not a full web application firewall, and it can't stop a flood: see [what it doesn't do](#what-it-doesnt-do).
+
+Three packages cover neighbouring needs, alone or together:
+
+| Need | Package |
+| --- | --- |
+| Check your own application: vulnerable dependencies, unsafe settings, exposed files | [Security for Laravel Rust](https://github.com/swissrust/security-for-laravel-rust) |
+| Refuse attackers at request time: scanners, attacks in the URL, block lists | [Firewall for Laravel Rust](https://github.com/swissrust/firewall-for-laravel-rust) |
+| Recognize the crawlers of AI companies, count them, and refuse the ones you choose | [AI Bots for Laravel Rust](https://github.com/swissrust/ai-bots-for-laravel-rust) |
 
 ## Installation
 
@@ -34,7 +57,7 @@ Application::configure().with_providers(|providers| {
 
 ### Start by detecting
 
-The firewall starts in the `detect` mode: it logs what it would refuse, and refuses nothing. Read the log for a few days. When it names no visitor of yours, turn blocking on:
+The firewall starts in the `detect` mode: it logs what it would refuse, and refuses nothing. The lines are the ones above, with `mode="detect"`. Read the log for a few days. When it names no visitor of yours, turn blocking on:
 
 ```ini
 FIREWALL_MODE=block
@@ -46,13 +69,17 @@ An offense counts against the address it came from. That is a limit you should k
 
 ### Behind a proxy
 
-The firewall judges the address that `request.ip()` returns. Behind a load balancer, that is the load balancer's address, unless the application trusts the proxy. Name the proxy's networks rather than trusting `*`: with every peer trusted, the address is whatever the first `X-Forwarded-For` entry says, and a visitor writes that. **Configure trusted proxies before you turn blocking on**, or the first scanner gets your own load balancer banned:
+The firewall judges the address that `request.ip()` returns. Behind a load balancer, that is the load balancer's address, unless the application trusts the proxy. **Configure trusted proxies before you turn blocking on**, or the first scanner gets your own load balancer banned, and every visitor with it:
 
 ```rust
 .with_middleware(|middleware, _| {
     middleware.trust_proxies(["10.0.0.0/8"]);
 })
 ```
+
+`trust_proxies(["*"])` trusts whichever proxy calls the application, and takes the address that proxy saw: the last one in `X-Forwarded-For`. With one proxy, that is the visitor. With two, such as a CDN in front of a load balancer, it is the CDN's address, and one scanner gets the CDN banned, and every visitor who comes through it. List the networks of every proxy then.
+
+To see which address the firewall judges, read `ip=` in its log lines while it still detects.
 
 See "Trusting proxies" in the framework's middleware documentation.
 
@@ -93,7 +120,8 @@ The rules look at the path, the query string, and the user agent. They don't rea
 | `FIREWALL_BLOCK` | | Addresses and networks that are always refused. |
 | `FIREWALL_TRAPS` | | Paths that count as traps, in addition to the built-in ones. |
 | `FIREWALL_LISTS` | | The addresses of public block lists for `firewall:update`. |
-| `FIREWALL_STORAGE` | `firewall` | Where the lists are kept, relative to the storage directory. |
+| `FIREWALL_STORAGE` | `firewall` | Where the lists and the statistics are kept, relative to the storage directory. |
+| `FIREWALL_MAIL_TO` | | Who receives the report of `firewall:report --mail`, separated by commas. |
 
 Addresses may be IPv4 or IPv6, single or as a network: `203.0.113.7`, `203.0.113.0/24`, `2001:db8::/32`.
 
@@ -107,6 +135,24 @@ laravel firewall:update
 ```
 
 `firewall:block` writes to `storage/firewall/blocked.txt`. Running servers read the file again within 15 seconds, so there is nothing to restart. Servers on several machines need to share the storage directory, or each needs the command run on it.
+
+`firewall:list` shows the mode, the limits, and how many entries each list holds:
+
+```text
+Mode: block
+An address is banned for 60 minutes after 3 offenses within 10 minutes.
+
+┌────────────────┬───────┬─────────┐
+│ List           ┆ Does  ┆ Entries │
+╞════════════════╪═══════╪═════════╡
+│ FIREWALL_ALLOW ┆ allow ┆ 0       │
+│ FIREWALL_BLOCK ┆ block ┆ 1       │
+│ blocked.txt    ┆ block ┆ 1       │
+└────────────────┴───────┴─────────┘
+
+Blocked by you:
+  203.0.113.0/24 # scans every night
+```
 
 ## Public block lists
 
@@ -146,7 +192,7 @@ use std::time::Duration;
 firewall::ban(request.ip(), Duration::from_secs(3600)).await?;
 ```
 
-`firewall::is_blocked(ip)` tells whether an address is refused right now.
+The ban holds in the process that made it, for the time you give. An address in `FIREWALL_ALLOW` is never banned. `firewall::is_blocked(ip)` tells whether an address is refused right now, banned or on a block list. Both return an error when the provider isn't registered, or when the firewall is turned off with `FIREWALL_ENABLED=false`. So do `firewall::stats` and `firewall:report`.
 
 ## Statistics
 
@@ -157,12 +203,58 @@ laravel firewall:report
 laravel firewall:report --yesterday --json
 ```
 
+This is a day with the scanner from the top of this page, two requests from an address in `FIREWALL_BLOCK`, and one request with the user agent of `sqlmap`:
+
+```text
+The firewall on 2026-12-03 (UTC)
+
+┌──────────┬──────────────────────────┐
+│ Requests ┆                          │
+╞══════════╪══════════════════════════╡
+│ 2        ┆ refused, on a block list │
+│ 1        ┆ refused, banned          │
+│ 2        ┆ for trap paths           │
+│ 1        ┆ with an attack           │
+│ 1        ┆ from scanners            │
+│ 1        ┆ addresses banned         │
+└──────────┴──────────────────────────┘
+
+┌──────────┬──────────────┐
+│ Requests ┆ From         │
+╞══════════╪══════════════╡
+│ 4        ┆ 198.51.100.9 │
+│ 2        ┆ 192.0.2.4    │
+│ 1        ┆ 203.0.113.7  │
+└──────────┴──────────────┘
+```
+
+With `--json`, the same day looks like this:
+
+```json
+{
+  "day": "2026-12-03",
+  "listed": 2,
+  "banned": 1,
+  "traps": 2,
+  "attacks": 1,
+  "scanners": 1,
+  "bans": 1,
+  "offenders": {
+    "192.0.2.4": 2,
+    "198.51.100.9": 4,
+    "203.0.113.7": 1
+  }
+}
+```
+
+`listed` and `banned` are requests refused for where they came from. `traps`, `attacks`, and `scanners` are the offenses. `bans` is how many times an address was banned. `offenders` counts both kinds of requests by address, in the order of the addresses as text. In code:
+
 ```rust
 let yesterday = firewall::stats(1).await?;
 
-yesterday.refused();           // on a block list, or banned
-yesterday.offenses();          // traps, attacks, scanners
-yesterday.worst_offenders(10); // [("203.0.113.7", 412), ...]
+yesterday.refused();           // 3: on a block list, or banned
+yesterday.offenses();          // 4: traps, attacks, scanners
+yesterday.worst_offenders(10); // [("198.51.100.9", 4), ("192.0.2.4", 2), ("203.0.113.7", 1)]
 ```
 
 Days are counted in UTC, and kept for 30 days in `storage/firewall/stats`. Each process writes its own file every 15 seconds, so the numbers cover every server and worker on the machine.
