@@ -13,7 +13,7 @@ pub(crate) fn register() {
             "What the application's firewall did on a day: how many requests it refused and why, how many \
              attacks, scanners, and trap requests it saw, how many addresses it banned, and the worst offenders.",
         )
-        .optional_number("days_ago", "`0` for today, `1` for yesterday, up to 30. Days are counted in UTC.")
+        .optional_integer("days_ago", "`0` for today, `1` for yesterday, up to 30. Days are counted in UTC.")
         .requires("firewall.read")
         .handle(|arguments| async move {
             let stats = crate::stats(arguments["days_ago"].as_u64().unwrap_or(0)).await.map_err(|error| error.to_string())?;
@@ -49,13 +49,16 @@ pub(crate) fn register() {
              every server, the person runs `firewall:block`.",
         )
         .text("ip", "The IP address.")
-        .optional_number("minutes", "How long, in minutes. 60 when left out.")
+        .optional_integer("minutes", "How long, in minutes. 60 when left out.")
         .writes()
         .requires("firewall.write")
         .handle(|arguments| async move {
             let ip = address(&arguments["ip"])?;
             if !is_public(ip) {
                 return Err(format!("`{ip}` is a loopback, private, or link-local address. Banning it could lock out the application's own proxy."));
+            }
+            if laravel::container::resolve::<crate::firewall::Firewall>().await.map_err(|error| error.to_string())?.allows(ip) {
+                return Err(format!("`{ip}` is on the allow list (`FIREWALL_ALLOW`). The firewall never bans it."));
             }
             let minutes = arguments["minutes"].as_u64().unwrap_or(60).clamp(1, 60 * 24 * 30);
             crate::ban(ip, Duration::from_secs(minutes * 60)).await.map_err(|error| error.to_string())?;

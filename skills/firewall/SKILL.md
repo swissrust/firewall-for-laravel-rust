@@ -5,7 +5,7 @@ description: Works with the firewall of a Laravel for Rust application, the fire
 
 # Firewall
 
-The `firewall` crate is a global middleware, first in line. It refuses addresses that are banned or on a block list with `403 Forbidden`, and counts three offenses against the address they come from: `trap` (a path only a scanner asks for, such as `/.env`, `/wp-login.php`, or anything ending in `.php`), `attack` (such as `../` or `union select` in the path or the query string), and `scanner` (a user agent such as `sqlmap`). After `FIREWALL_STRIKES` offenses within the window, the address is banned.
+The `firewall` crate is a global middleware, first in line. It refuses addresses that are banned or on a block list with `403 Forbidden`, and counts three kinds of offense against the address they come from: `trap` (a path only a scanner asks for, such as `/.env`, `/wp-login.php`, or anything ending in `.php`), `attack` (such as `../` or `union select` in the path or the query string), and `scanner` (a user agent such as `sqlmap`). After `FIREWALL_STRIKES` offenses within the window, the address is banned.
 
 Reach for it to refuse addresses at request time. Not the right tool for:
 
@@ -36,7 +36,7 @@ Application::configure().with_providers(|providers| {
 
 Lists are separated by commas. Addresses are IPv4 or IPv6, single or as a network: `203.0.113.7`, `203.0.113.0/24`, `2001:db8::/32`.
 
-Going live is two steps. Leave `detect`, and read the log (target `firewall`; `WARN` lines `offense` with `ip=`, `offense=`, `banned=`, `mode=`, and `path=`; `INFO` lines `refused` with `ip=`, `reason=`, `mode=`, and `path=`). When it names no real visitor, the user sets `FIREWALL_MODE=block`. Don't set `block` for them on a first installation.
+Going live is two steps. Stay in `detect` at first, and read the log (target `firewall`; `WARN` lines `offense` with `ip=`, `offense=`, `banned=`, `mode=`, and `path=`; `INFO` lines `refused` with `ip=`, `reason=`, `mode=`, and `path=`). When it names no real visitor, the user sets `FIREWALL_MODE=block`. Don't set `block` for them on a first installation.
 
 ## Commands
 
@@ -88,9 +88,11 @@ schedule.command("firewall:report --yesterday --mail --unless-quiet").daily_at("
 
 | Tool | Arguments | |
 | --- | --- | --- |
-| `firewall_stats` | `days_ago` (0 to 30) | `refused`, `offenses`, `bans`, and `worst_offenders` of a day |
-| `firewall_check` | `ip` | Whether the address is refused right now |
-| `firewall_ban` | `ip`, `minutes` (60 by default) | Bans in the process that answers. Only offered with `MCP_ALLOW_WRITES=true`. Refuses loopback, private, and link-local addresses |
+| `firewall_stats` | `days_ago` (a whole number, 0 to 30; today when left out) | `day`, `refused` (`listed`, `banned`), `offenses` (`traps`, `attacks`, `scanners`), `bans`, and `worst_offenders` (`address` and `requests`, 20 at most) |
+| `firewall_check` | `ip` (one address, not a network) | `ip` and `blocked`: whether the address is refused right now |
+| `firewall_ban` | `ip`, `minutes` (a whole number, 60 by default, 1 to 43200) | Bans in the process that answers, and answers with `ip` and `banned_for_minutes`. Only offered with `MCP_ALLOW_WRITES=true`. Refuses loopback, private, and link-local addresses, and addresses in `FIREWALL_ALLOW` |
+
+`firewall_stats` and `firewall_check` need the ability `firewall.read`, `firewall_ban` needs `firewall.write`. `bans` only counts bans for offenses, not those of `firewall::ban` or `firewall_ban`. For an address in `FIREWALL_ALLOW`, `firewall_ban` answers with an error and bans nothing.
 
 To answer "why does this visitor get a 403": `firewall_check` with their address, then `laravel firewall:list` to see whether a list holds it, then the log for `ip=<address>`. To answer "who attacks us": `firewall_stats`, then propose `firewall:block` for the worst offenders and let the user run it.
 

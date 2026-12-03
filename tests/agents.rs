@@ -38,6 +38,32 @@ fn mailing() -> Application {
     configure("agents-mailing")
 }
 
+fn writing() -> Application {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("storage")
+        .join("agents-writing");
+    let _ = std::fs::remove_dir_all(&directory);
+
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            (
+                "APP_KEY",
+                "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+            ),
+            ("FIREWALL_STORAGE", "agents-writing"),
+            ("FIREWALL_MODE", "block"),
+            ("FIREWALL_ALLOW", "198.51.100.200"),
+            ("MCP_TOKEN", "agent-agent-agent-agent-agent-agent"),
+            ("MCP_ALLOW_WRITES", "true"),
+        ])
+        .with_providers(|providers| {
+            providers.add(FirewallServiceProvider);
+            providers.add(mcp::McpServiceProvider);
+        })
+        .create()
+}
+
 fn quiet() -> Application {
     configure("agents-quiet")
 }
@@ -135,4 +161,26 @@ async fn the_skill_is_offered(_app: Application) {
             .iter()
             .any(|(name, contents)| name == "firewall" && contents.contains("firewall:report"))
     );
+}
+
+#[laravel::test(app = writing)]
+async fn an_agent_is_told_that_an_allowed_address_is_never_banned(app: Application) {
+    let allowed = tool(&app, "firewall_ban", json!({ "ip": "198.51.100.200" })).await;
+    let banned = tool(
+        &app,
+        "firewall_ban",
+        json!({ "ip": "203.0.113.9", "minutes": 5 }),
+    )
+    .await;
+    let checked = tool(&app, "firewall_check", json!({ "ip": "203.0.113.9" })).await;
+
+    assert_eq!(allowed["isError"], true);
+    assert!(
+        allowed["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("allow list")
+    );
+    assert_eq!(banned["structuredContent"]["banned_for_minutes"], 5);
+    assert_eq!(checked["structuredContent"]["blocked"], true);
 }

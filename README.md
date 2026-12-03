@@ -247,7 +247,7 @@ With `--json`, the same day looks like this:
 }
 ```
 
-`listed` and `banned` are requests refused for where they came from. `traps`, `attacks`, and `scanners` are the offenses. `bans` is how many times an address was banned. `offenders` counts both kinds of requests by address, in the order of the addresses as text. In code:
+`listed` and `banned` are requests refused for where they came from. `traps`, `attacks`, and `scanners` are the offenses. `bans` is how many times an address was banned for its offenses; bans made with `firewall::ban` or by an agent aren't counted. `offenders` counts both kinds of requests by address, in the order of the addresses as text. In code:
 
 ```rust
 let yesterday = firewall::stats(1).await?;
@@ -284,9 +284,9 @@ laravel mcp:install
 
 | Tool | |
 | --- | --- |
-| `firewall_stats` | What the firewall did on a day |
-| `firewall_check` | Whether an address is refused right now |
-| `firewall_ban` | Bans an address for a while. Only with `MCP_ALLOW_WRITES=true`. |
+| `firewall_stats` | What the firewall did on a day: `days_ago` is `0` for today, up to `30` |
+| `firewall_check` | Whether an address (`ip`) is refused right now |
+| `firewall_ban` | Bans an address (`ip`) for `minutes`, 60 by default, in the process that answers. Only offered with `MCP_ALLOW_WRITES=true`. Loopback, private, and link-local addresses are refused, and so are addresses in `FIREWALL_ALLOW` |
 
 A caller with a token of its own (`MCP_TOKENS`) needs an ability for these tools: `firewall.read` for `firewall_stats`, `firewall_check`; `firewall.write` for `firewall_ban`. The owner of `MCP_TOKEN` and `mcp:serve` at the terminal may call them all.
 

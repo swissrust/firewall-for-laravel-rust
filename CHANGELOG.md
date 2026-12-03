@@ -2,6 +2,11 @@
 
 All notable changes to this package are documented here. The package follows [semantic versioning](https://semver.org).
 
+## 1.1.1
+
+- `firewall_ban` answers with an error for an address on the allow list. Before, it reported a ban that never happened.
+- `days_ago` of `firewall_stats` and `minutes` of `firewall_ban` are declared as whole numbers. Before, `1.0` was read as the default without a word.
+
 ## 1.1.0
 
 - The tools for agents need an ability from callers with a token of their own: `firewall.read` for `firewall_stats`, `firewall_check`; `firewall.write` for `firewall_ban`. Nothing changes for `MCP_TOKEN` and for `mcp:serve`.

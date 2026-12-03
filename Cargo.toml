@@ -1,6 +1,6 @@
 [package]
 name = "firewall-for-laravel-rust"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.99"
 description = "A firewall inside your Laravel for Rust application: it recognizes scanners and attacks, bans the addresses they come from, and enforces block lists."
